@@ -62,7 +62,7 @@ jobs:
           done
           ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
 
-      - name: Patch compat headers, BOM, and case-sensitive includes
+      - name: Patch compat headers, BOM, backslashes, and case-sensitive includes
         run: |
           python3 - << 'PYEOF'
           import os, posixpath, re
@@ -139,7 +139,7 @@ jobs:
           stripped_bom = 0
 
           def resolve_inc(cur_dir, raw_inc):
-              norm_sep = raw_inc.replace("\\", "/")
+              norm_sep = re.sub(r'/+', '/', raw_inc.replace("\\", "/"))
               norm = posixpath.normpath(norm_sep)
               # Try relative to current file dir first
               cur_rel_root = "5.Main/source"
@@ -149,7 +149,6 @@ jobs:
                   key = (cur_rel_root, cand.lower())
                   if key in file_map:
                       actual = file_map[key]
-                      # Re-express relative to rel_dir if original started with ./ or ../
                       if norm_sep.startswith("./") or norm_sep.startswith("../"):
                           rel_actual = posixpath.relpath(actual, rel_dir)
                           if norm_sep.startswith("./") and not rel_actual.startswith("."):
@@ -163,7 +162,7 @@ jobs:
               base = posixpath.basename(norm).lower()
               if "/" not in norm and base in basename_map and len(set(basename_map[base])) == 1:
                   return basename_map[base][0]
-              return None
+              return norm_sep if "\\" in raw_inc else None
 
           for root in ["5.Main/source", "android/app/src/main/cpp/compat_include"]:
               if not os.path.isdir(root):
@@ -190,10 +189,10 @@ jobs:
                                   line = f"{prefix}<{inc.lower()}>{rest}{newline}"
                                   fixed_refs += 1
                                   changed = True
-                              elif open_c == '"':
+                              else:
                                   fixed = resolve_inc(dirpath, inc)
                                   if fixed and fixed != inc:
-                                      line = f'{prefix}"{fixed}"{rest}{newline}'
+                                      line = f"{prefix}{open_c}{fixed}{close_c}{rest}{newline}"
                                       fixed_refs += 1
                                       changed = True
                           out_lines.append(line)
