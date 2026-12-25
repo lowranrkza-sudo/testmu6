@@ -57,19 +57,22 @@ jobs:
               fi
             fi
           done
-          # Fix Windows case-insensitive #include paths across game + compat headers
+          # Fix Windows case-insensitive #include paths (including ./ and ../ paths)
           python3 - << 'PYEOF'
-          import os, re
+          import os, re, posixpath
           roots = ["5.Main/source", "android/app/src/main/cpp/compat_include", "android/app/src/main/cpp/SDL2/include"]
           by_dir = {}
           top_map = {}
+          all_map = {}
           for root in roots:
               if not os.path.isdir(root):
                   continue
               for dp, _, fns in os.walk(root):
                   by_dir[dp] = {fn.lower(): fn for fn in fns}
                   for fn in fns:
-                      rel = os.path.relpath(os.path.join(dp, fn), root).replace("\\", "/")
+                      full = os.path.join(dp, fn).replace("\\", "/")
+                      rel = os.path.relpath(full, root).replace("\\", "/")
+                      all_map[posixpath.normpath(full).lower()] = posixpath.normpath(full)
                       top_map[rel.lower()] = rel
                       if "/" not in rel:
                           top_map.setdefault(fn.lower(), fn)
@@ -86,18 +89,30 @@ jobs:
                       p = os.path.join(dp, fn)
                       raw = open(p, "rb").read()
                       txt = raw.decode("latin-1")
+                      dp_posix = dp.replace("\\", "/")
                       def repl(m):
                           global fixed_refs
                           inc = m.group(2).replace("\\", "/")
-                          if os.path.exists(os.path.join(dp, inc)) or any(os.path.exists(os.path.join(r, inc)) for r in roots):
-                              return m.group(1) + inc + m.group(3)
-                          low = inc.lower()
-                          cand = None
-                          if "/" not in inc and low in by_dir.get(dp, {}):
+                          norm = posixpath.normpath(inc)
+                          if os.path.exists(os.path.join(dp, norm)) or any(os.path.exists(os.path.join(r, norm)) for r in roots):
+                              if norm != inc:
+                                  fixed_refs += 1
+                              return m.group(1) + norm + m.group(3)
+                          # 1. Try relative to current file dir
+                          rel_full = posixpath.normpath(dp_posix + "/" + norm)
+                          if rel_full.lower() in all_map:
+                              real_abs = all_map[rel_full.lower()]
+                              cand = posixpath.relpath(real_abs, dp_posix)
+                              fixed_refs += 1
+                              return m.group(1) + cand + m.group(3)
+                          # 2. Try relative to each root
+                          low = norm.lower()
+                          if "/" not in norm and low in by_dir.get(dp, {}):
                               cand = by_dir[dp][low]
-                          elif low in top_map:
+                              fixed_refs += 1
+                              return m.group(1) + cand + m.group(3)
+                          if low in top_map:
                               cand = top_map[low]
-                          if cand and cand != inc:
                               fixed_refs += 1
                               return m.group(1) + cand + m.group(3)
                           return m.group(0)
