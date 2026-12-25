@@ -11,8 +11,9 @@ on:
   push:
     branches: [ main ]
     paths:
+      - "testmu6-ready-*.zip"
+      - "jniLibs-*.zip"
       - "android/**"
-      - "5.Main/**"
       - ".github/workflows/build-s6-testmu6.yml"
 
 jobs:
@@ -21,6 +22,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Unpack source zip
+        run: |
+          if [ -f testmu6-ready-v1.zip ]; then
+            unzip -o -q testmu6-ready-v1.zip
+          fi
+          if [ -f jniLibs-arm64.zip ]; then
+            mkdir -p android/app/src/main/jniLibs/arm64-v8a
+            unzip -o -q -j jniLibs-arm64.zip '*.so' -d android/app/src/main/jniLibs/arm64-v8a
+          fi
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -53,7 +64,7 @@ jobs:
             fi
           done
           if [ "$MISSING" -ne 0 ]; then
-            echo "Upload the 7 prebuilt arm64-v8a .so files into $ABI_DIR/ before building APK."
+            echo "Upload jniLibs-arm64.zip (or place the 7 .so files inside $ABI_DIR/) before building APK."
             exit 1
           fi
 
@@ -74,4 +85,3 @@ jobs:
           name: testmu6-s6-arm64-debug
           path: android/app/build/outputs/apk/realDevice/debug/*.apk
           if-no-files-found: error
-
