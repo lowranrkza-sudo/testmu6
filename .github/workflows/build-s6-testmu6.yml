@@ -57,13 +57,12 @@ jobs:
               fi
             fi
           done
-          # Fix Windows case-insensitive #include paths (including ./ and ../ paths)
+          # Strip UTF-8 BOM, lowercase uppercase STL angle headers, and fix quoted #include case
           python3 - << 'PYEOF'
           import os, re, posixpath
           roots = ["5.Main/source", "android/app/src/main/cpp/compat_include", "android/app/src/main/cpp/SDL2/include"]
-          by_dir = {}
-          top_map = {}
-          all_map = {}
+          std_headers = {"vector", "map", "list", "set", "string", "algorithm", "memory", "functional", "unordered_map", "unordered_set", "queue", "stack", "deque", "array", "sstream", "fstream", "iostream", "cstdio", "cstdlib", "cstring", "cmath", "cstdint", "ctime", "chrono", "thread", "mutex", "atomic"}
+          by_dir, top_map, all_map = {}, {}, {}
           for root in roots:
               if not os.path.isdir(root):
                   continue
@@ -77,8 +76,10 @@ jobs:
                       if "/" not in rel:
                           top_map.setdefault(fn.lower(), fn)
           inc_re = re.compile(r'^(\s*#\s*include\s*")([^"]+)(")', re.M)
+          ang_re = re.compile(r'^(\s*#\s*include\s*<)([A-Za-z0-9_]+)(>)', re.M)
           fixed_files = 0
           fixed_refs = 0
+          bom_stripped = 0
           for root in roots:
               if not os.path.isdir(root):
                   continue
@@ -88,9 +89,14 @@ jobs:
                           continue
                       p = os.path.join(dp, fn)
                       raw = open(p, "rb").read()
+                      changed = False
+                      if raw.startswith(b"\xef\xbb\xbf"):
+                          raw = raw[3:]
+                          bom_stripped += 1
+                          changed = True
                       txt = raw.decode("latin-1")
                       dp_posix = dp.replace("\\", "/")
-                      def repl(m):
+                      def repl_q(m):
                           global fixed_refs
                           inc = m.group(2).replace("\\", "/")
                           norm = posixpath.normpath(inc)
@@ -98,14 +104,12 @@ jobs:
                               if norm != inc:
                                   fixed_refs += 1
                               return m.group(1) + norm + m.group(3)
-                          # 1. Try relative to current file dir
                           rel_full = posixpath.normpath(dp_posix + "/" + norm)
                           if rel_full.lower() in all_map:
                               real_abs = all_map[rel_full.lower()]
                               cand = posixpath.relpath(real_abs, dp_posix)
                               fixed_refs += 1
                               return m.group(1) + cand + m.group(3)
-                          # 2. Try relative to each root
                           low = norm.lower()
                           if "/" not in norm and low in by_dir.get(dp, {}):
                               cand = by_dir[dp][low]
@@ -116,11 +120,20 @@ jobs:
                               fixed_refs += 1
                               return m.group(1) + cand + m.group(3)
                           return m.group(0)
-                      new_txt = inc_re.sub(repl, txt)
+                      def repl_a(m):
+                          global fixed_refs
+                          h = m.group(2)
+                          if h.lower() in std_headers and h != h.lower():
+                              fixed_refs += 1
+                              return m.group(1) + h.lower() + m.group(3)
+                          return m.group(0)
+                      new_txt = ang_re.sub(repl_a, inc_re.sub(repl_q, txt))
                       if new_txt != txt:
+                          changed = True
+                      if changed:
                           open(p, "wb").write(new_txt.encode("latin-1"))
                           fixed_files += 1
-          print(f"Case-fix complete: {fixed_refs} #include refs updated in {fixed_files} files")
+          print(f"Fix complete: {bom_stripped} BOMs stripped, {fixed_refs} #include refs updated in {fixed_files} files")
           PYEOF
           find . -not -path './.git/*' -exec touch -t 202501010000 {} +
 
