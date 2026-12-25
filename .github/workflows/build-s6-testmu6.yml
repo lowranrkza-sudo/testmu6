@@ -120,7 +120,8 @@ jobs:
                       file_map[(root, rel.lower())] = rel
                       basename_map.setdefault(fn.lower(), []).append(fn)
 
-          stl_headers = {
+          # Standard C/C++ headers (never remap these to local game headers!)
+          std_headers = {
               "algorithm","array","atomic","bitset","cassert","cctype","cerrno",
               "cfenv","cfloat","chrono","cinttypes","climits","cmath","complex",
               "condition_variable","csetjmp","csignal","cstdarg","cstddef","cstdint",
@@ -132,16 +133,20 @@ jobs:
               "stack","stdexcept","streambuf","string","string_view","system_error",
               "thread","tuple","type_traits","typeindex","typeinfo","unordered_map",
               "unordered_set","utility","valarray","variant","vector",
+              "assert.h","ctype.h","dirent.h","errno.h","fcntl.h","float.h",
+              "inttypes.h","limits.h","locale.h","malloc.h","math.h","memory.h",
+              "pthread.h","setjmp.h","signal.h","stdarg.h","stdbool.h","stddef.h",
+              "stdint.h","stdio.h","stdlib.h","string.h","strings.h","time.h",
+              "unistd.h","wchar.h","wctype.h",
           }
 
           inc_re = re.compile(r'^(\s*#\s*include\s*)([<"])([^>"]+)([>"])(.*)$')
           fixed_refs = 0
           stripped_bom = 0
 
-          def resolve_inc(cur_dir, raw_inc):
+          def resolve_quoted(cur_dir, raw_inc):
               norm_sep = re.sub(r'/+', '/', raw_inc.replace("\\", "/"))
               norm = posixpath.normpath(norm_sep)
-              # Try relative to current file dir first
               cur_rel_root = "5.Main/source"
               if cur_dir.startswith(cur_rel_root):
                   rel_dir = os.path.relpath(cur_dir, cur_rel_root).replace("\\", "/")
@@ -185,14 +190,23 @@ jobs:
                           if m:
                               prefix, open_c, inc, close_c, rest = m.groups()
                               newline = line[len(line.rstrip("\r\n")):]
-                              if open_c == "<" and inc.lower() in stl_headers and inc != inc.lower():
-                                  line = f"{prefix}<{inc.lower()}>{rest}{newline}"
-                                  fixed_refs += 1
-                                  changed = True
+                              if open_c == "<":
+                                  # Normalize backslashes/slashes first (e.g. <gl\gl.h> -> <gl/gl.h>)
+                                  norm = re.sub(r'/+', '/', inc.replace("\\", "/"))
+                                  if norm.lower() in std_headers:
+                                      fixed = norm.lower()
+                                  elif "/" in norm and ("android/app/src/main/cpp/compat_include", norm.lower()) in file_map:
+                                      fixed = file_map[("android/app/src/main/cpp/compat_include", norm.lower())]
+                                  else:
+                                      fixed = norm
+                                  if fixed != inc:
+                                      line = f"{prefix}<{fixed}>{rest}{newline}"
+                                      fixed_refs += 1
+                                      changed = True
                               else:
-                                  fixed = resolve_inc(dirpath, inc)
+                                  fixed = resolve_quoted(dirpath, inc)
                                   if fixed and fixed != inc:
-                                      line = f"{prefix}{open_c}{fixed}{close_c}{rest}{newline}"
+                                      line = f'{prefix}"{fixed}"{rest}{newline}'
                                       fixed_refs += 1
                                       changed = True
                           out_lines.append(line)
