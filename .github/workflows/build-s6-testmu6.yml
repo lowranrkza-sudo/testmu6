@@ -81,7 +81,7 @@ jobs:
                   raw = open(p, "rb").read()
                   txt = raw.decode("latin-1")
                   def repl(m):
-                      nonlocal fixed_refs
+                      global fixed_refs
                       inc = m.group(2).replace("\\", "/")
                       if os.path.exists(os.path.join(dp, inc)) or os.path.exists(os.path.join(root, inc)):
                           return m.group(1) + inc + m.group(3)
