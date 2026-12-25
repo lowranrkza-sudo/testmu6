@@ -32,9 +32,11 @@ jobs:
             mkdir -p android/app/src/main/jniLibs/arm64-v8a
             unzip -o -q -j jniLibs-arm64.zip '*.so' -d android/app/src/main/jniLibs/arm64-v8a
           fi
+          # Locate actual android/ and 5.Main/ dirs even if wrapped inside a subfolder
           GW=$(find . -maxdepth 4 -name "gradlew" -type f | head -n 1 || true)
           if [ -n "$GW" ]; then
             FOUND_ANDROID=$(dirname "$GW")
+            echo "Found gradlew in: $FOUND_ANDROID"
             if [ "$FOUND_ANDROID" != "./android" ] && [ "$FOUND_ANDROID" != "android" ]; then
               rm -rf ./android
               mv "$FOUND_ANDROID" ./android
@@ -43,6 +45,7 @@ jobs:
           MAIN_SRC=$(find . -maxdepth 5 -name "android_main.cpp" -type f | head -n 1 || true)
           if [ -n "$MAIN_SRC" ]; then
             FOUND_5MAIN=$(dirname "$(dirname "$MAIN_SRC")")
+            echo "Found 5.Main in: $FOUND_5MAIN"
             if [ "$FOUND_5MAIN" != "./5.Main" ] && [ "$FOUND_5MAIN" != "5.Main" ]; then
               rm -rf ./5.Main
               mv "$FOUND_5MAIN" ./5.Main
@@ -57,20 +60,28 @@ jobs:
               fi
             fi
           done
-          # Provide turbojpeg.h matching android_turbojpeg_stubs.cpp (backed by stb_image.h)
-          if [ ! -f android/app/src/main/cpp/compat_include/turbojpeg.h ] && [ ! -f 5.Main/source/turbojpeg.h ]; then
-            mkdir -p android/app/src/main/cpp/compat_include
-            cat << 'TJEOF' > android/app/src/main/cpp/compat_include/turbojpeg.h
-          #ifndef MU_ANDROID_TURBOJPEG_COMPAT_H
-          #define MU_ANDROID_TURBOJPEG_COMPAT_H
+          ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
+
+      - name: Patch compat headers, BOM, and case-sensitive includes
+        run: |
+          python3 - << 'PYEOF'
+          import os, posixpath, re
+
+          # 1. Generate compat_include/turbojpeg.h matching android_turbojpeg_stubs.cpp
+          compat_dir = "android/app/src/main/cpp/compat_include"
+          os.makedirs(compat_dir, exist_ok=True)
+          tj_path = os.path.join(compat_dir, "turbojpeg.h")
+          if not os.path.exists(tj_path):
+              with open(tj_path, "w", encoding="utf-8") as f:
+                  f.write("""#pragma once
           #ifdef __cplusplus
           extern "C" {
           #endif
+          #define TJSAMP_444 0
+          #define TJCS_RGB 0
+          #define TJPF_RGB 0
+          #define TJFLAG_FASTDCT 2048
           typedef void* tjhandle;
-          #define TJSAMP_444      0
-          #define TJCS_RGB        0
-          #define TJPF_RGB        0
-          #define TJFLAG_FASTDCT  2048
           tjhandle tjInitDecompress(void);
           tjhandle tjInitCompress(void);
           tjhandle tjInitTransform(void);
@@ -88,87 +99,112 @@ jobs:
           #ifdef __cplusplus
           }
           #endif
-          #endif
-          TJEOF
-          fi
-          # Strip UTF-8 BOM, lowercase uppercase STL angle headers, and fix quoted #include case
-          python3 - << 'PYEOF'
-          import os, re, posixpath
-          roots = ["5.Main/source", "android/app/src/main/cpp/compat_include", "android/app/src/main/cpp/SDL2/include"]
-          std_headers = {"vector", "map", "list", "set", "string", "algorithm", "memory", "functional", "unordered_map", "unordered_set", "queue", "stack", "deque", "array", "sstream", "fstream", "iostream", "cstdio", "cstdlib", "cstring", "cmath", "cstdint", "ctime", "chrono", "thread", "mutex", "atomic"}
-          by_dir, top_map, all_map = {}, {}, {}
+          """.replace("          ", ""))
+              print("Created:", tj_path)
+
+          # 2. Index files across source + compat_include + SDL2/include
+          roots = [
+              "5.Main/source",
+              "android/app/src/main/cpp/compat_include",
+              "android/app/src/main/cpp/SDL2/include",
+          ]
+          file_map = {}
+          basename_map = {}
           for root in roots:
               if not os.path.isdir(root):
                   continue
-              for dp, _, fns in os.walk(root):
-                  by_dir[dp] = {fn.lower(): fn for fn in fns}
-                  for fn in fns:
-                      full = os.path.join(dp, fn).replace("\\", "/")
+              for dirpath, _, filenames in os.walk(root):
+                  for fn in filenames:
+                      full = os.path.join(dirpath, fn)
                       rel = os.path.relpath(full, root).replace("\\", "/")
-                      all_map[posixpath.normpath(full).lower()] = posixpath.normpath(full)
-                      top_map[rel.lower()] = rel
-                      if "/" not in rel:
-                          top_map.setdefault(fn.lower(), fn)
-          inc_re = re.compile(r'^(\s*#\s*include\s*")([^"]+)(")', re.M)
-          ang_re = re.compile(r'^(\s*#\s*include\s*<)([A-Za-z0-9_]+)(>)', re.M)
-          fixed_files = 0
+                      file_map[(root, rel.lower())] = rel
+                      basename_map.setdefault(fn.lower(), []).append(fn)
+
+          stl_headers = {
+              "algorithm","array","atomic","bitset","cassert","cctype","cerrno",
+              "cfenv","cfloat","chrono","cinttypes","climits","cmath","complex",
+              "condition_variable","csetjmp","csignal","cstdarg","cstddef","cstdint",
+              "cstdio","cstdlib","cstring","ctime","cwchar","cwctype","deque",
+              "exception","filesystem","forward_list","fstream","functional","future",
+              "initializer_list","iomanip","ios","iosfwd","iostream","istream","iterator",
+              "limits","list","locale","map","memory","mutex","new","numeric","optional",
+              "ostream","queue","random","ratio","regex","set","shared_mutex","sstream",
+              "stack","stdexcept","streambuf","string","string_view","system_error",
+              "thread","tuple","type_traits","typeindex","typeinfo","unordered_map",
+              "unordered_set","utility","valarray","variant","vector",
+          }
+
+          inc_re = re.compile(r'^(\s*#\s*include\s*)([<"])([^>"]+)([>"])(.*)$')
           fixed_refs = 0
-          bom_stripped = 0
-          for root in roots:
+          stripped_bom = 0
+
+          def resolve_inc(cur_dir, raw_inc):
+              norm_sep = raw_inc.replace("\\", "/")
+              norm = posixpath.normpath(norm_sep)
+              # Try relative to current file dir first
+              cur_rel_root = "5.Main/source"
+              if cur_dir.startswith(cur_rel_root):
+                  rel_dir = os.path.relpath(cur_dir, cur_rel_root).replace("\\", "/")
+                  cand = posixpath.normpath(posixpath.join(rel_dir, norm))
+                  key = (cur_rel_root, cand.lower())
+                  if key in file_map:
+                      actual = file_map[key]
+                      # Re-express relative to rel_dir if original started with ./ or ../
+                      if norm_sep.startswith("./") or norm_sep.startswith("../"):
+                          rel_actual = posixpath.relpath(actual, rel_dir)
+                          if norm_sep.startswith("./") and not rel_actual.startswith("."):
+                              rel_actual = "./" + rel_actual
+                          return rel_actual
+                      return actual
+              for root in roots:
+                  key = (root, norm.lower())
+                  if key in file_map:
+                      return file_map[key]
+              base = posixpath.basename(norm).lower()
+              if "/" not in norm and base in basename_map and len(set(basename_map[base])) == 1:
+                  return basename_map[base][0]
+              return None
+
+          for root in ["5.Main/source", "android/app/src/main/cpp/compat_include"]:
               if not os.path.isdir(root):
                   continue
-              for dp, _, fns in os.walk(root):
-                  for fn in fns:
-                      if not fn.lower().endswith((".h", ".hpp", ".cpp", ".c")):
+              for dirpath, _, filenames in os.walk(root):
+                  for fn in filenames:
+                      if not fn.lower().endswith((".h", ".hpp", ".c", ".cpp", ".cc", ".inl")):
                           continue
-                      p = os.path.join(dp, fn)
-                      raw = open(p, "rb").read()
+                      path = os.path.join(dirpath, fn)
+                      raw = open(path, "rb").read()
                       changed = False
                       if raw.startswith(b"\xef\xbb\xbf"):
                           raw = raw[3:]
-                          bom_stripped += 1
+                          stripped_bom += 1
                           changed = True
-                      txt = raw.decode("latin-1")
-                      dp_posix = dp.replace("\\", "/")
-                      def repl_q(m):
-                          global fixed_refs
-                          inc = m.group(2).replace("\\", "/")
-                          norm = posixpath.normpath(inc)
-                          if os.path.exists(os.path.join(dp, norm)) or any(os.path.exists(os.path.join(r, norm)) for r in roots):
-                              if norm != inc:
+                      text = raw.decode("utf-8", errors="surrogateescape")
+                      out_lines = []
+                      for line in text.splitlines(True):
+                          m = inc_re.match(line.rstrip("\r\n"))
+                          if m:
+                              prefix, open_c, inc, close_c, rest = m.groups()
+                              newline = line[len(line.rstrip("\r\n")):]
+                              if open_c == "<" and inc.lower() in stl_headers and inc != inc.lower():
+                                  line = f"{prefix}<{inc.lower()}>{rest}{newline}"
                                   fixed_refs += 1
-                              return m.group(1) + norm + m.group(3)
-                          rel_full = posixpath.normpath(dp_posix + "/" + norm)
-                          if rel_full.lower() in all_map:
-                              real_abs = all_map[rel_full.lower()]
-                              cand = posixpath.relpath(real_abs, dp_posix)
-                              fixed_refs += 1
-                              return m.group(1) + cand + m.group(3)
-                          low = norm.lower()
-                          if "/" not in norm and low in by_dir.get(dp, {}):
-                              cand = by_dir[dp][low]
-                              fixed_refs += 1
-                              return m.group(1) + cand + m.group(3)
-                          if low in top_map:
-                              cand = top_map[low]
-                              fixed_refs += 1
-                              return m.group(1) + cand + m.group(3)
-                          return m.group(0)
-                      def repl_a(m):
-                          global fixed_refs
-                          h = m.group(2)
-                          if h.lower() in std_headers and h != h.lower():
-                              fixed_refs += 1
-                              return m.group(1) + h.lower() + m.group(3)
-                          return m.group(0)
-                      new_txt = ang_re.sub(repl_a, inc_re.sub(repl_q, txt))
-                      if new_txt != txt:
-                          changed = True
+                                  changed = True
+                              elif open_c == '"':
+                                  fixed = resolve_inc(dirpath, inc)
+                                  if fixed and fixed != inc:
+                                      line = f'{prefix}"{fixed}"{rest}{newline}'
+                                      fixed_refs += 1
+                                      changed = True
+                          out_lines.append(line)
                       if changed:
-                          open(p, "wb").write(new_txt.encode("latin-1"))
-                          fixed_files += 1
-          print(f"Fix complete: {bom_stripped} BOMs stripped, {fixed_refs} #include refs updated in {fixed_files} files")
+                          open(path, "wb").write("".join(out_lines).encode("utf-8", errors="surrogateescape"))
+
+          print(f"Stripped BOM: {stripped_bom}, Fixed #include refs: {fixed_refs}")
           PYEOF
+
+      - name: Normalize file timestamps (prevent Ninja dirty loop)
+        run: |
           find . -not -path './.git/*' -exec touch -t 202501010000 {} +
 
       - name: Setup JDK 17
@@ -184,11 +220,17 @@ jobs:
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "cmake;3.22.1" "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Fetch upstream sokol-master (for sokol_time.h)
+      - name: Fetch external headers (sokol-master & nlohmann/json)
         run: |
           if [ ! -f sokol-master/sokol_time.h ]; then
             git clone --depth 1 https://github.com/floooh/sokol.git sokol-master
           fi
+          mkdir -p 5.Main/ThirdParty
+          if [ ! -f 5.Main/ThirdParty/json.hpp ]; then
+            curl -fsSL https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp \
+              -o 5.Main/ThirdParty/json.hpp
+          fi
+          ls -lh sokol-master/sokol_time.h 5.Main/ThirdParty/json.hpp
 
       - name: Verify required prebuilt native libs (arm64-v8a)
         run: |
