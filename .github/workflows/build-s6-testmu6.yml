@@ -32,11 +32,9 @@ jobs:
             mkdir -p android/app/src/main/jniLibs/arm64-v8a
             unzip -o -q -j jniLibs-arm64.zip '*.so' -d android/app/src/main/jniLibs/arm64-v8a
           fi
-          # Locate actual android/ and 5.Main/ dirs even if wrapped inside a subfolder
           GW=$(find . -maxdepth 4 -name "gradlew" -type f | head -n 1 || true)
           if [ -n "$GW" ]; then
             FOUND_ANDROID=$(dirname "$GW")
-            echo "Found gradlew in: $FOUND_ANDROID"
             if [ "$FOUND_ANDROID" != "./android" ] && [ "$FOUND_ANDROID" != "android" ]; then
               rm -rf ./android
               mv "$FOUND_ANDROID" ./android
@@ -45,7 +43,6 @@ jobs:
           MAIN_SRC=$(find . -maxdepth 5 -name "android_main.cpp" -type f | head -n 1 || true)
           if [ -n "$MAIN_SRC" ]; then
             FOUND_5MAIN=$(dirname "$(dirname "$MAIN_SRC")")
-            echo "Found 5.Main in: $FOUND_5MAIN"
             if [ "$FOUND_5MAIN" != "./5.Main" ] && [ "$FOUND_5MAIN" != "5.Main" ]; then
               rm -rf ./5.Main
               mv "$FOUND_5MAIN" ./5.Main
@@ -60,6 +57,8 @@ jobs:
               fi
             fi
           done
+          # Fix future timestamps from zip so Ninja doesn't loop re-running CMake
+          find . -not -path './.git/*' -exec touch -t 202501010000 {} +
           ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
 
       - name: Setup JDK 17
