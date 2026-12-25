@@ -23,7 +23,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unpack source zip & locate .so libs
+      - name: Unpack source zip & normalize layout
         run: |
           if [ -f testmu6-ready-v1.zip ]; then
             unzip -o -q testmu6-ready-v1.zip
@@ -32,20 +32,35 @@ jobs:
             mkdir -p android/app/src/main/jniLibs/arm64-v8a
             unzip -o -q -j jniLibs-arm64.zip '*.so' -d android/app/src/main/jniLibs/arm64-v8a
           fi
+          # Locate actual android/ and 5.Main/ dirs even if wrapped inside a subfolder
+          GW=$(find . -maxdepth 4 -name "gradlew" -type f | head -n 1 || true)
+          if [ -n "$GW" ]; then
+            FOUND_ANDROID=$(dirname "$GW")
+            echo "Found gradlew in: $FOUND_ANDROID"
+            if [ "$FOUND_ANDROID" != "./android" ] && [ "$FOUND_ANDROID" != "android" ]; then
+              rm -rf ./android
+              mv "$FOUND_ANDROID" ./android
+            fi
+          fi
+          MAIN_SRC=$(find . -maxdepth 5 -name "android_main.cpp" -type f | head -n 1 || true)
+          if [ -n "$MAIN_SRC" ]; then
+            FOUND_5MAIN=$(dirname "$(dirname "$MAIN_SRC")")
+            echo "Found 5.Main in: $FOUND_5MAIN"
+            if [ "$FOUND_5MAIN" != "./5.Main" ] && [ "$FOUND_5MAIN" != "5.Main" ]; then
+              rm -rf ./5.Main
+              mv "$FOUND_5MAIN" ./5.Main
+            fi
+          fi
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           for LIB in libSDL2.so libSDL2_image.so libSDL2_mixer.so libSDL2_ttf.so libSDL_net.so libbotan.so libmpg123.so; do
             if [ ! -f "android/app/src/main/jniLibs/arm64-v8a/$LIB" ]; then
               FOUND=$(find . -name "$LIB" -type f | head -n 1 || true)
               if [ -n "$FOUND" ]; then
-                echo "Found $FOUND -> android/app/src/main/jniLibs/arm64-v8a/$LIB"
                 cp -f "$FOUND" "android/app/src/main/jniLibs/arm64-v8a/$LIB"
               fi
             fi
           done
-          echo "=== Found .so anywhere ==="
-          find . -name '*.so' -type f || true
-          echo "=== jniLibs/arm64-v8a ==="
-          ls -lh android/app/src/main/jniLibs/arm64-v8a/ || true
+          ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
 
       - name: Setup JDK 17
         uses: actions/setup-java@v5
@@ -57,7 +72,6 @@ jobs:
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR=$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
-          echo "Using sdkmanager: $SDKMGR"
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "cmake;3.22.1" "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
 
@@ -78,7 +92,6 @@ jobs:
             fi
           done
           if [ "$MISSING" -ne 0 ]; then
-            echo "Upload jniLibs-arm64.zip (or place the 7 .so files inside $ABI_DIR/) before building APK."
             exit 1
           fi
 
