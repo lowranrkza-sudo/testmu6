@@ -12,6 +12,7 @@ on:
     branches: [ main ]
     paths:
       - "testmu6-ready-*.zip"
+      - "s6-testmu6-patch-*.zip"
       - "jniLibs-*.zip"
       - "android/**"
       - ".github/workflows/build-s6-testmu6.yml"
@@ -49,6 +50,15 @@ jobs:
             if [ "$FOUND_5MAIN" != "./5.Main" ] && [ "$FOUND_5MAIN" != "5.Main" ]; then
               rm -rf ./5.Main
               mv "$FOUND_5MAIN" ./5.Main
+            fi
+          fi
+          # Apply s6-testmu6-patch-v2.zip overlay if uploaded
+          if [ -f s6-testmu6-patch-v2.zip ]; then
+            echo "Applying s6-testmu6-patch-v2.zip overlay..."
+            mkdir -p /tmp/v2_overlay
+            unzip -o -q s6-testmu6-patch-v2.zip -d /tmp/v2_overlay
+            if [ -d /tmp/v2_overlay/patched ]; then
+              cp -rf /tmp/v2_overlay/patched/. .
             fi
           fi
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
@@ -120,7 +130,6 @@ jobs:
                       file_map[(root, rel.lower())] = rel
                       basename_map.setdefault(fn.lower(), []).append(fn)
 
-          # Standard C/C++ headers (never remap these to local game headers!)
           std_headers = {
               "algorithm","array","atomic","bitset","cassert","cctype","cerrno",
               "cfenv","cfloat","chrono","cinttypes","climits","cmath","complex",
