@@ -67,19 +67,19 @@ jobs:
           python3 - << 'PYEOF'
           import os, posixpath, re
 
-          # 1. Generate compat_include/turbojpeg.h matching android_turbojpeg_stubs.cpp
+          # 1. Generate compat_include/turbojpeg.h matching android_turbojpeg_stubs.cpp + ZzzTexture.cpp
           compat_dir = "android/app/src/main/cpp/compat_include"
           os.makedirs(compat_dir, exist_ok=True)
           tj_path = os.path.join(compat_dir, "turbojpeg.h")
-          if not os.path.exists(tj_path):
-              with open(tj_path, "w", encoding="utf-8") as f:
-                  f.write("""#pragma once
+          with open(tj_path, "w", encoding="utf-8") as f:
+              f.write("""#pragma once
           #ifdef __cplusplus
           extern "C" {
           #endif
           #define TJSAMP_444 0
           #define TJCS_RGB 0
           #define TJPF_RGB 0
+          #define TJFLAG_BOTTOMUP 2
           #define TJFLAG_FASTDCT 2048
           typedef void* tjhandle;
           tjhandle tjInitDecompress(void);
@@ -100,7 +100,7 @@ jobs:
           }
           #endif
           """.replace("          ", ""))
-              print("Created:", tj_path)
+          print("Wrote:", tj_path)
 
           # 2. Index files across source + compat_include + SDL2/include
           roots = [
@@ -191,7 +191,6 @@ jobs:
                               prefix, open_c, inc, close_c, rest = m.groups()
                               newline = line[len(line.rstrip("\r\n")):]
                               if open_c == "<":
-                                  # Normalize backslashes/slashes first (e.g. <gl\gl.h> -> <gl/gl.h>)
                                   norm = re.sub(r'/+', '/', inc.replace("\\", "/"))
                                   if norm.lower() in std_headers:
                                       fixed = norm.lower()
