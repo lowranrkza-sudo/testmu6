@@ -57,51 +57,56 @@ jobs:
               fi
             fi
           done
-          # Fix Windows case-insensitive #include paths for Linux build
+          # Fix Windows case-insensitive #include paths across game + compat headers
           python3 - << 'PYEOF'
           import os, re
-          root = "5.Main/source"
+          roots = ["5.Main/source", "android/app/src/main/cpp/compat_include", "android/app/src/main/cpp/SDL2/include"]
           by_dir = {}
           top_map = {}
-          for dp, _, fns in os.walk(root):
-              by_dir[dp] = {fn.lower(): fn for fn in fns}
-              for fn in fns:
-                  rel = os.path.relpath(os.path.join(dp, fn), root).replace("\\", "/")
-                  top_map[rel.lower()] = rel
-                  if "/" not in rel:
-                      top_map.setdefault(fn.lower(), fn)
+          for root in roots:
+              if not os.path.isdir(root):
+                  continue
+              for dp, _, fns in os.walk(root):
+                  by_dir[dp] = {fn.lower(): fn for fn in fns}
+                  for fn in fns:
+                      rel = os.path.relpath(os.path.join(dp, fn), root).replace("\\", "/")
+                      top_map[rel.lower()] = rel
+                      if "/" not in rel:
+                          top_map.setdefault(fn.lower(), fn)
           inc_re = re.compile(r'^(\s*#\s*include\s*")([^"]+)(")', re.M)
           fixed_files = 0
           fixed_refs = 0
-          for dp, _, fns in os.walk(root):
-              for fn in fns:
-                  if not fn.lower().endswith((".h", ".hpp", ".cpp", ".c")):
-                      continue
-                  p = os.path.join(dp, fn)
-                  raw = open(p, "rb").read()
-                  txt = raw.decode("latin-1")
-                  def repl(m):
-                      global fixed_refs
-                      inc = m.group(2).replace("\\", "/")
-                      if os.path.exists(os.path.join(dp, inc)) or os.path.exists(os.path.join(root, inc)):
-                          return m.group(1) + inc + m.group(3)
-                      low = inc.lower()
-                      cand = None
-                      if "/" not in inc and low in by_dir.get(dp, {}):
-                          cand = by_dir[dp][low]
-                      elif low in top_map:
-                          cand = top_map[low]
-                      if cand and cand != inc:
-                          fixed_refs += 1
-                          return m.group(1) + cand + m.group(3)
-                      return m.group(0)
-                  new_txt = inc_re.sub(repl, txt)
-                  if new_txt != txt:
-                      open(p, "wb").write(new_txt.encode("latin-1"))
-                      fixed_files += 1
+          for root in roots:
+              if not os.path.isdir(root):
+                  continue
+              for dp, _, fns in os.walk(root):
+                  for fn in fns:
+                      if not fn.lower().endswith((".h", ".hpp", ".cpp", ".c")):
+                          continue
+                      p = os.path.join(dp, fn)
+                      raw = open(p, "rb").read()
+                      txt = raw.decode("latin-1")
+                      def repl(m):
+                          global fixed_refs
+                          inc = m.group(2).replace("\\", "/")
+                          if os.path.exists(os.path.join(dp, inc)) or any(os.path.exists(os.path.join(r, inc)) for r in roots):
+                              return m.group(1) + inc + m.group(3)
+                          low = inc.lower()
+                          cand = None
+                          if "/" not in inc and low in by_dir.get(dp, {}):
+                              cand = by_dir[dp][low]
+                          elif low in top_map:
+                              cand = top_map[low]
+                          if cand and cand != inc:
+                              fixed_refs += 1
+                              return m.group(1) + cand + m.group(3)
+                          return m.group(0)
+                      new_txt = inc_re.sub(repl, txt)
+                      if new_txt != txt:
+                          open(p, "wb").write(new_txt.encode("latin-1"))
+                          fixed_files += 1
           print(f"Case-fix complete: {fixed_refs} #include refs updated in {fixed_files} files")
           PYEOF
-          # Fix future timestamps from zip so Ninja doesn't loop re-running CMake
           find . -not -path './.git/*' -exec touch -t 202501010000 {} +
 
       - name: Setup JDK 17
