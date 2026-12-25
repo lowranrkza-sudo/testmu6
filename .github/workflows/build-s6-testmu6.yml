@@ -1,1 +1,77 @@
+name: Build S6 Takumi Android (arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_logs:
+        description: "Enable verbose MU Android logs"
+        required: false
+        default: "true"
+        type: boolean
+  push:
+    branches: [ main ]
+    paths:
+      - "android/**"
+      - "5.Main/**"
+      - ".github/workflows/build-s6-testmu6.yml"
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install CMake 3.22.1 & NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "cmake;3.22.1" "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Fetch upstream sokol-master (for sokol_time.h)
+        run: |
+          if [ ! -f sokol-master/sokol_time.h ]; then
+            git clone --depth 1 https://github.com/floooh/sokol.git sokol-master
+          fi
+
+      - name: Verify required prebuilt native libs (arm64-v8a)
+        run: |
+          ABI_DIR="android/app/src/main/jniLibs/arm64-v8a"
+          MISSING=0
+          for LIB in libSDL2.so libSDL2_image.so libSDL2_mixer.so libSDL2_ttf.so libSDL_net.so libbotan.so libmpg123.so; do
+            if [ ! -f "$ABI_DIR/$LIB" ]; then
+              echo "::error::Missing $ABI_DIR/$LIB"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -ne 0 ]; then
+            echo "Upload the 7 prebuilt arm64-v8a .so files into $ABI_DIR/ before building APK."
+            exit 1
+          fi
+
+      - name: Build realDeviceDebug APK (arm64-v8a)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRealDeviceDebug \
+            -PmuRealDeviceAbis=arm64-v8a \
+            -PmuRequiredAbis=arm64-v8a \
+            -PmuFailOnMissingRequiredAbis=true \
+            -PmuEnableLogs=${{ github.event.inputs.enable_logs || 'true' }} \
+            --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: testmu6-s6-arm64-debug
+          path: android/app/build/outputs/apk/realDevice/debug/*.apk
+          if-no-files-found: error
 
