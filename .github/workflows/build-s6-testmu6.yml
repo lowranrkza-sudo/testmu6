@@ -57,6 +57,40 @@ jobs:
               fi
             fi
           done
+          # Provide turbojpeg.h matching android_turbojpeg_stubs.cpp (backed by stb_image.h)
+          if [ ! -f android/app/src/main/cpp/compat_include/turbojpeg.h ] && [ ! -f 5.Main/source/turbojpeg.h ]; then
+            mkdir -p android/app/src/main/cpp/compat_include
+            cat << 'TJEOF' > android/app/src/main/cpp/compat_include/turbojpeg.h
+          #ifndef MU_ANDROID_TURBOJPEG_COMPAT_H
+          #define MU_ANDROID_TURBOJPEG_COMPAT_H
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          typedef void* tjhandle;
+          #define TJSAMP_444      0
+          #define TJCS_RGB        0
+          #define TJPF_RGB        0
+          #define TJFLAG_FASTDCT  2048
+          tjhandle tjInitDecompress(void);
+          tjhandle tjInitCompress(void);
+          tjhandle tjInitTransform(void);
+          int tjDestroy(tjhandle handle);
+          char* tjGetErrorStr(void);
+          int tjDecompressHeader3(tjhandle handle, const unsigned char* jpegBuf, unsigned long jpegSize,
+                                  int* width, int* height, int* jpegSubsamp, int* jpegColorspace);
+          int tjDecompress2(tjhandle handle, const unsigned char* jpegBuf, unsigned long jpegSize,
+                            unsigned char* dstBuf, int width, int pitch, int height,
+                            int pixelFormat, int flags);
+          unsigned long tjBufSize(int width, int height, int jpegSubsamp);
+          int tjCompress2(tjhandle handle, const unsigned char* srcBuf, int width, int pitch, int height,
+                          int pixelFormat, unsigned char** jpegBuf, unsigned long* jpegSize,
+                          int jpegSubsamp, int jpegQual, int flags);
+          #ifdef __cplusplus
+          }
+          #endif
+          #endif
+          TJEOF
+          fi
           # Strip UTF-8 BOM, lowercase uppercase STL angle headers, and fix quoted #include case
           python3 - << 'PYEOF'
           import os, re, posixpath
