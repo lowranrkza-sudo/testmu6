@@ -73,8 +73,11 @@ jobs:
           done
           ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
 
-          # Apply MU S6 Launcher overlay (v2 or v1) if uploaded
-          if [ -f testmu6-launcher-v2-overlay.zip ]; then
+          # Apply MU S6 Launcher overlay (v3, v2, or v1) if uploaded
+          if [ -f testmu6-launcher-v3-overlay.zip ]; then
+            echo "Applying testmu6-launcher-v3-overlay.zip..."
+            unzip -o -q testmu6-launcher-v3-overlay.zip -d .
+          elif [ -f testmu6-launcher-v2-overlay.zip ]; then
             echo "Applying testmu6-launcher-v2-overlay.zip..."
             unzip -o -q testmu6-launcher-v2-overlay.zip -d .
           elif [ -f testmu6-launcher-v1.zip ]; then
