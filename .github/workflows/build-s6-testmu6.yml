@@ -13,6 +13,7 @@ on:
     paths:
       - "testmu6-ready-*.zip"
       - "s6-testmu6-patch-*.zip"
+      - "testmu6-launcher-*.zip"
       - "jniLibs-*.zip"
       - "android/**"
       - ".github/workflows/build-s6-testmu6.yml"
@@ -71,6 +72,15 @@ jobs:
             fi
           done
           ls -la android/ 5.Main/ android/app/src/main/jniLibs/arm64-v8a/
+
+          # Apply MU S6 Launcher overlay (v2 or v1) if uploaded
+          if [ -f testmu6-launcher-v2-overlay.zip ]; then
+            echo "Applying testmu6-launcher-v2-overlay.zip..."
+            unzip -o -q testmu6-launcher-v2-overlay.zip -d .
+          elif [ -f testmu6-launcher-v1.zip ]; then
+            echo "Applying testmu6-launcher-v1.zip..."
+            unzip -o -q testmu6-launcher-v1.zip -d .
+          fi
 
       - name: Patch compat headers, BOM, backslashes, and case-sensitive includes
         run: |
