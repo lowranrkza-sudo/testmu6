@@ -1,0 +1,21 @@
+# วาง step นี้ในไฟล์ workflow บิลด์แอนดรอยด์หลัก (ใน .github/workflows/)
+# ให้วางก่อนขั้นตอนรัน ./gradlew assemble...
+
+      - name: Decode Fixed Android Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload.jks
+            echo "Fixed keystore decoded successfully."
+          else
+            echo "WARNING: ANDROID_KEYSTORE_BASE64 secret not set, falling back to default signing."
+          fi
+
+      # และเพิ่ม env ด้านล่างให้กับ step ที่รัน ./gradlew assembleDebug หรือ assembleRelease:
+      # env:
+      #   ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/upload.jks
+      #   ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      #   ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      #   ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      #   APP_VERSION_CODE: ${{ github.run_number }}
